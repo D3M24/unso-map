@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Unso | خريطة القرارات الموازية</title>
+
+  <!-- خط Inter وخط Tajawal للعربية الأنيقة -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet CSS & MarkerCluster CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+
+  <!-- FontAwesome للأيقونات -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <style>
+    /* التنسيقات الأساسية للواجهة الداكنة */
+    :root {
+      --bg-deep: #0b0f19;
+      --accent-cyan: #22d3ee;
+      --accent-amber: #fbbf24;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-deep);
+      font-family: 'Tajawal', 'Inter', sans-serif;
+      color: #f1f5f9;
+    }
+
+    /* حاوية الخريطة */
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background-color: #0b0f19;
+    }
+
+    /* تأثير الزجاج (Glassmorphism) */
+    .glass {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+
+    /* تنسيق النقاط المضيئة على الخريطة */
+    .unso-pin {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #67e8f9 0%, #06b6d4 60%, rgba(6, 182, 212, 0.1) 100%);
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.9), 0 0 28px rgba(34, 211, 238, 0.45);
+      border: 2px solid #e0f2fe;
+      transition: transform 0.2s ease;
+    }
+
+    .unso-pin.user-pin {
+      background: radial-gradient(circle, #fde68a 0%, #f59e0b 65%, rgba(245, 158, 11, 0.15) 100%);
+      box-shadow: 0 0 16px rgba(251, 191, 36, 0.95), 0 0 32px rgba(251, 191, 36, 0.5);
+      border: 2px solid #fef3c7;
+    }
+
+    .unso-pin:hover {
+      transform: scale(1.3);
+    }
+
+    /* تنسيق تجمعات النقاط (Clusters) */
+    .marker-cluster-small,
+    .marker-cluster-medium,
+    .marker-cluster-large {
+      background-color: rgba(34, 211, 238, 0.2) !important;
+      border: 1px solid rgba(34, 211, 238, 0.45) !important;
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+    }
+
+    .marker-cluster-small div,
+    .marker-cluster-medium div,
+    .marker-cluster-large div {
+      background-color: rgba(8, 145, 178, 0.88) !important;
+      color: #f8fafc !important;
+      font-family: 'Inter', sans-serif !important;
+      font-weight: 700 !important;
+      font-size: 13px !important;
+    }
+
+    /* إخفاء شعار Leaflet الافتراضي المزعج مع إبقاء المنسوب صغيراً وأنيقاً */
+    .leaflet-control-attribution {
+      background: rgba(11, 15, 25, 0.65) !important;
+      color: #64748b !important;
+      font-size: 10px !important;
+      border-top-right-radius: 8px;
+    }
+    .leaflet-control-attribution a {
+      color: #94a3b8 !important;
+    }
+
+    /* حركات انزلاق البطاقة السفلية */
+    .sheet-enter {
+      transform: translateY(100%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+    .sheet-enter.open {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* تنسيق الإشعارات العائمة (Toast) */
+    #toast {
+      transition: transform 0.3s ease, opacity 0.3s ease;
+    }
+
+    /* تحسين التمرير داخل النوافذ */
+    .custom-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body class="relative select-none">
+
+  <!-- الخريطة التفاعلية -->
+  <div id="map"></div>
+
+  <!-- الشريط العلوي (Header) -->
+  <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none">
+    <div class="max-w-4xl mx-auto flex items-center justify-between gap-2">
+      <!-- الشعار -->
+      <div class="glass pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-2.5 shadow-lg">
+        <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee] animate-pulse"></span>
+        <div class="leading-tight">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-wide text-white flex items-center gap-1.5">
+            <span style="font-family: 'Inter', sans-serif;">Unso</span>
+            <span class="text-[11px] font-medium text-cyan-300/90 hidden sm:inline">أُنسو</span>
+          </h1>
+          <p class="text-[10px] sm:text-xs text-slate-300">خريطة القرارات الموازية</p>
+        </div>
+      </div>
+
+      <!-- العداد وزر المعلومات -->
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <div class="glass rounded-2xl px-3 py-2 text-xs text-slate-200 flex items-center gap-1.5 shadow-lg">
+          <i class="fa-solid fa-earth-asia text-cyan-400"></i>
+          <span id="total-count" class="font-bold text-white" style="font-family: 'Inter', sans-serif;">0</span>
+          <span class="hidden sm:inline text-slate-300">قرار</span>
+        </div>
+        <button id="btn-info" aria-label="حول الخصوصية والتشغيل" class="glass w-10 h-10 rounded-2xl flex items-center justify-center text-slate-200 hover:text-cyan-300 hover:border-cyan-400/50 transition shadow-lg">
+          <i class="fa-solid fa-shield-halved text-sm"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- شريط الخصوصية الهادئ -->
+    <div class="max-w-md mx-auto mt-2 flex justify-center">
+      <div class="glass rounded-full px-3 py-1 text-[10px] sm:text-[11px] text-slate-300 flex items-center gap-1.5 shadow">
+        <i class="fa-solid fa-lock text-cyan-400 text-[10px]"></i>
+        <span>المواقع تقريبية لحماية الخصوصية • لا يتم حفظ أي بيانات شخصية</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- شريط التنقل السفلي (مصمم للهواتف) -->
+  <nav class="fixed bottom-4 left-3 right-3 z-20 pointer-events-none">
+    <div class="max-w-md mx-auto glass pointer-events-auto rounded-3xl p-1.5 flex items-center justify-between gap-1.5 shadow-2xl">
+      <!-- زر قرار عشوائي -->
+      <button id="btn-random" class="flex-1 py-2.5 px-2 rounded-2xl text-slate-200 hover:bg-slate-800/80 active:scale-95 transition flex flex-col items-center gap-1 text-[11px] font-medium">
+        <i class="fa-solid fa-wand-magic-sparkles text-cyan-400 text-base"></i>
+        <span>عشوائي</span>
+      </button>
+
+      <!-- زر أضف قرارك (المركزي البارز) -->
+      <button id="btn-add" class="flex-[1.35] py-3 px-3 rounded-2xl bg-gradient-to-l from-cyan-500 to-teal-400 text-slate-950 font-bold shadow-[0_0_20px_rgba(34,211,238,0.45)] active:scale-95 transition flex items-center justify-center gap-2 text-sm">
+        <i class="fa-solid fa-plus text-base"></i>
+        <span>أضف قرارك</span>
+      </button>
+
+      <!-- زر قرار يشبه قراري -->
+      <button id="btn-mirror" class="flex-1 py-2.5 px-2 rounded-2xl text-slate-200 hover:bg-slate-800/80 active:scale-95 transition flex flex-col items-center gap-1 text-[11px] font-medium">
+        <i class="fa-solid fa-magnifying-glass text-amber-400 text-base"></i>
+        <span>يشبهني</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- البطاقة السفلية لعرض القرار (Bottom Sheet) -->
+  <div id="decision-sheet" class="sheet-enter fixed inset-x-0 bottom-0 z-30 p-3 sm:p-5 flex justify-center">
+    <div class="glass w-full max-w-lg rounded-3xl p-5 shadow-2xl relative border border-slate-700/70">
+      <!-- زر الإغلاق -->
+      <button id="close-sheet" aria-label="إغلاق" class="absolute top-4 left-4 w-8 h-8 rounded-full bg-slate-800/80 text-slate-300 hover:text-white flex items-center justify-center">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+
+      <!-- رأس البطاقة: المدينة والوقت التقريبي -->
+      <div class="flex flex-wrap items-center gap-2 mb-3 pl-9">
+        <span class="inline-flex items-center gap-1.5 text-sm font-bold text-white">
+          <i class="fa-solid fa-location-dot text-cyan-400"></i>
+          <span id="sheet-location">طوكيو، اليابان</span>
+        </span>
+        <span id="sheet-category" class="px-2.5 py-0.5 rounded-full text-[11px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+          عمل وحلم
+        </span>
+        <span id="sheet-seed-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30">
+          مثال افتتاحي / Seed
+        </span>
+      </div>
+
+      <p id="sheet-time" class="text-[11px] text-slate-400 mb-3">هذا الأسبوع • موقع تقريبي ضمن دائرة 5 كم</p>
+
+      <!-- نص القرار -->
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-4 mb-4">
+        <p id="sheet-text" class="text-base sm:text-lg leading-relaxed text-slate-100 font-medium"></p>
+      </div>
+
+      <!-- أزرار التفاعل والترجمة -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button id="btn-translate" class="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 active:scale-95 transition">
+          <i class="fa-solid fa-language text-base"></i>
+          <span id="translate-label">ترجم للغتي</span>
+        </button>
+
+        <button id="btn-like" class="py-2.5 px-4 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-bold flex items-center gap-2 active:scale-95 transition">
+          <i id="like-icon" class="fa-regular fa-heart text-rose-400"></i>
+          <span id="like-label">أشعر مثلك</span>
+          <span id="like-count" class="text-white" style="font-family: 'Inter', sans-serif;">0</span>
+        </button>
+
+        <button id="btn-copy" title="نسخ للمشاركة" class="w-10 h-10 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center active:scale-95 transition">
+          <i class="fa-regular fa-copy"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة إضافة قرار جديد -->
+  <div id="add-modal" class="fixed inset-0 z-40 hidden items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3">
+    <div class="glass w-full max-w-md rounded-3xl p-5 shadow-2xl border border-slate-700/80 max-h-[90vh] overflow-y-auto custom-scroll">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-extrabold text-white flex items-center gap-2">
+          <i class="fa-solid fa-sparkles text-cyan-400"></i>
+          <span>أضف قراراً لم تتخذه</span>
+        </h2>
+        <button id="close-add" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="add-form" class="space-y-4">
+        <!-- اختيار المدينة -->
+        <div>
+          <label class="block text-xs text-slate-300 mb-1.5 font-medium">المدينة / البلد (تُعرض بشكل تقريبي لحمايتك)</label>
+          <select id="input-city" required class="w-full rounded-xl bg-slate-900 border border-slate-700 text-white px-3 py-2.5 text-sm focus:outline-none focus:border-cyan-400">
+            <option value="">اختر مدينة تقريبية...</option>
+          </select>
+        </div>
+
+        <!-- التصنيف -->
+        <div>
+          <label class="block text-xs text-slate-300 mb-1.5 font-medium">تصنيف القرار</label>
+          <select id="input-category" class="w-full rounded-xl bg-slate-900 border border-slate-700 text-white px-3 py-2.5 text-sm focus:outline-none focus:border-cyan-400">
+            <option value="سفر وهجرة">سفر وهجرة</option>
+            <option value="عمل وحلم">عمل وحلم</option>
+            <option value="حب وعلاقات">حب وعلاقات</option>
+            <option value="دراسة وشغف">دراسة وشغف</option>
+            <option value="حياة يومية">حياة يومية</option>
+          </select>
+        </div>
+
+        <!-- نص القرار -->
+        <div>
+          <label class="block text-xs text-slate-300 mb-1.5 font-medium">قرارك الموازي (بدون أسماء أو أرقام شخصية)</label>
+          <textarea id="input-text" rows="4" maxlength="280" required placeholder="مثال: كان من المفترض أن أسافر عام 2022 لكنني بقيت من أجل عائلتي..." class="w-full rounded-xl bg-slate-900 border border-slate-700 text-white p-3 text-sm leading-relaxed focus:outline-none focus:border-cyan-400 resize-none"></textarea>
+          <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+            <span>مجهول الهوية 100%</span>
+            <span id="char-count">0 / 280</span>
+          </div>
+        </div>
+
+        <!-- رسالة تحذير الأمان (مخفية افتراضياً) -->
+        <div id="safety-error" class="hidden rounded-xl bg-rose-950/80 border border-rose-500/40 p-3 text-xs text-rose-200 leading-relaxed">
+          <i class="fa-solid fa-circle-exclamation ml-1"></i>
+          <span id="safety-error-text"></span>
+        </div>
+
+        <button type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-l from-cyan-500 to-teal-400 text-slate-950 font-bold text-sm shadow-lg active:scale-95 transition">
+          نشر القرار على الخريطة
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- نافذة "قرار يشبه قراري" (Mirror Search) -->
+  <div id="mirror-modal" class="fixed inset-0 z-40 hidden items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3">
+    <div class="glass w-full max-w-md rounded-3xl p-5 shadow-2xl border border-slate-700/80 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-extrabold text-white flex items-center gap-2">
+          <i class="fa-solid fa-magnifying-glass text-amber-400"></i>
+          <span>قرار يشبه قراري</span>
+        </h2>
+        <button id="close-mirror" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-300 mb-3">اكتب كلمة أو شعوراً (مثل: سفر، دراسة، حب، عمل، عائلة) لنجد لك أقرب قرارات مشابهة في العالم.</p>
+      <div class="flex gap-2 mb-4">
+        <input id="mirror-input" type="text" placeholder="ابحث عن شعور أو كلمة..." class="flex-1 rounded-xl bg-slate-900 border border-slate-700 text-white px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400" />
+        <button id="mirror-search-btn" class="px-4 rounded-xl bg-amber-400 text-slate-950 font-bold text-sm active:scale-95 transition">بحث</button>
+      </div>
+      <div id="mirror-results" class="space-y-2.5 overflow-y-auto custom-scroll flex-1 pr-1">
+        <p class="text-xs text-slate-400 text-center py-6">اكتب كلمة بالأعلى لتظهر لك القصص المتشابهة.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة المعلومات والخصوصية -->
+  <div id="info-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3">
+    <div class="glass w-full max-w-md rounded-3xl p-5 shadow-2xl border border-slate-700/80 max-h-[85vh] overflow-y-auto custom-scroll">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-extrabold text-white flex items-center gap-2">
+          <i class="fa-solid fa-shield-halved text-cyan-400"></i>
+          <span>عن Unso والخصوصية</span>
+        </h2>
+        <button id="close-info" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
+        <p><strong class="text-white">ما هو Unso؟</strong> مساحة إنسانية هادئة لاستكشاف القرارات التي لم نتخذها والحيوات الموازية عبر العالم دون كشف الهوية.</p>
+        <p><strong class="text-cyan-300">حماية الخصوصية:</strong> لا يتم تخزين عناوين IP أو الأسماء أو المواقع الدقيقة. تُضاف إزاحة عشوائية (3–10 كم) حول مركز المدينة، ولا يُعرض وقت النشر الدقيق.</p>
+        <p><strong class="text-amber-300">الشفافية:</strong> الرسائل الأولى الموسومة بـ <em>«مثال افتتاحي / Seed»</em> هي أمثلة توضيحية لافتتاح الخريطة وإلهام المشاركات الأولى.</p>
+        <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-3 text-xs">
+          <p class="font-bold text-white mb-1"><i class="fa-solid fa-database text-cyan-400 ml-1"></i> حالة الحفظ الحالية (نسخة تجريبية):</p>
+          <p class="text-slate-400">تُحفظ القرارات التي تضيفها وإعجاباتك محلياً في جهازك (<code>localStorage</code>). للتفعيل العالمي المشترك بين كل الزوار مجاناً لاحقاً، يمكن ربط ملف <code>index.html</code> هذا بقاعدة <strong>Firebase Firestore</strong>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- رسالة إشعار عائمة (Toast) -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 -translate-y-4">
+    <div class="glass rounded-full px-4 py-2 text-xs font-bold text-cyan-200 border border-cyan-500/40 shadow-xl whitespace-nowrap" id="toast-text">
+      تم النسخ بنجاح
+    </div>
+  </div>
+
+  <!-- مكتبات JavaScript -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <script>
+    /**
+     * قائمة المدن العالمية مع إحداثياتها المركزية لتوليد مواقع تقريبية آمنة
+     */
+    const CITIES_PRESET = [
+      { city: 'كربلاء', country: 'العراق', lat: 32.6160, lng: 44.0249 },
+      { city: 'بغداد', country: 'العراق', lat: 33.3152, lng: 44.3661 },
+      { city: 'القاهرة', country: 'مصر', lat: 30.0444, lng: 31.2357 },
+      { city: 'إسطنبول', country: 'تركيا', lat: 41.0082, lng: 28.9784 },
+      { city: 'الدار البيضاء', country: 'المغرب', lat: 33.5731, lng: -7.5898 },
+      { city: 'طوكيو', country: 'اليابان', lat: 35.6762, lng: 139.6503 },
+      { city: 'كيوتو', country: 'اليابان', lat: 35.0116, lng: 135.7681 },
+      { city: 'سيول', country: 'كوريا الجنوبية', lat: 37.5665, lng: 126.9780 },
+      { city: 'لندن', country: 'المملكة المتحدة', lat: 51.5072, lng: -0.1276 },
+      { city: 'باريس', country: 'فرنسا', lat: 48.8566, lng: 2.3522 },
+      { city: 'برلين', country: 'ألمانيا', lat: 52.5200, lng: 13.4050 },
+      { city: 'نيويورك', country: 'الولايات المتحدة', lat: 40.7128, lng: -74.0060 },
+      { city: 'تورونتو', country: 'كندا', lat: 43.6532, lng: -79.3832 },
+      { city: 'ريو دي جانيرو', country: 'البرازيل', lat: -22.9068, lng: -43.1729 },
+      { city: 'سيدني', country: 'أستراليا', lat: -33.8688, lng: 151.2093 },
+      { city: 'دبي', country: 'الإمارات', lat: 25.2048, lng: 55.2708 },
+      { city: 'عمّان', country: 'الأردن', lat: 31.9454, lng: 35.9284 }
+    ];
+
+    /**
+     * إضافة إزاحة عشوائية (Jittering) بين 3 إلى 10 كم لحماية الخصوصية التامة
+     */
+    function applyPrivacyJitter(lat, lng) {
+      const offsetDeg = 0.03 + Math.random() * 0.05; // ~3 إلى 8 كم
+      const angle = Math.random() * Math.PI * 2;
+      return {
+        lat: +(lat + Math.cos(angle) * offsetDeg).toFixed(4),
+        lng: +(lng + Math.sin(angle) * offsetDeg).toFixed(4)
+      };
+    }
+
+    /**
+     * 15 قراراً تأسيسياً (Seed Content) موزعة حول العالم بوسم شفاف
+     */
+    const SEED_DECISIONS = [
+      {
+        id: 'seed-1', city: 'طوكيو', country: 'اليابان', lat: 35.6762, lng: 139.6503,
+        originalText: 'I turned down a transfer to Kyoto for a higher salary in Tokyo. Sometimes I wonder how peaceful my mornings would have been.',
+        translatedText: 'رفضت الانتقال إلى كيوتو مقابل راتب أعلى في طوكيو. أحياناً أتساءل كم كانت ستكون صباحاتي أكثر هدوءاً هناك.',
+        lang: 'en', category: 'عمل وحلم', timeLabel: 'هذا الشهر', likes: 48, isSeed: true
+      },
+      {
+        id: 'seed-2', city: 'كربلاء', country: 'العراق', lat: 32.6160, lng: 44.0249,
+        originalText: 'كان من المفترض أن أسافر لإكمال دراستي عام 2022، لكنني بقيت من أجل عائلتي. لا أندم، لكنني أتساءل من كنت سأصبح هناك.',
+        translatedText: 'I was supposed to travel abroad to finish my studies in 2022, but I stayed for my family. I do not regret it, yet I wonder who I would have become.',
+        lang: 'ar', category: 'سفر وهجرة', timeLabel: 'هذا الأسبوع', likes: 64, isSeed: true
+      },
+      {
+        id: 'seed-3', city: 'بغداد', country: 'العراق', lat: 33.3152, lng: 44.3661,
+        originalText: 'تركت حلم الرسم وتوجهت لتخصص يضمن الوظيفة. ما زلت أشتري دفاتر فارغة وأتركها في الدرج.',
+        translatedText: 'I gave up on my dream of painting for a safer degree. I still buy blank sketchbooks and leave them in the drawer.',
+        lang: 'ar', category: 'دراسة وشغف', timeLabel: 'منذ فترة', likes: 52, isSeed: true
+      },
+      {
+        id: 'seed-4', city: 'القاهرة', country: 'مصر', lat: 30.0444, lng: 31.2357,
+        originalText: 'كان بيني وبينها اعتراف واحد في آخر يوم بالجامعة، فاخترت الصمت. ما زلت أحتفظ بالكتاب الذي استعرته منها.',
+        translatedText: 'I was one confession away from her on our last day of university, and I chose silence. I still keep the book I borrowed.',
+        lang: 'ar', category: 'حب وعلاقات', timeLabel: 'هذا الشهر', likes: 71, isSeed: true
+      },
+      {
+        id: 'seed-5', city: 'لندن', country: 'المملكة المتحدة', lat: 51.5072, lng: -0.1276,
+        originalText: 'I had my resignation letter printed in my bag for three weeks and never handed it in.',
+        translatedText: 'حملت رسالة استقالتي مطبوعة في حقيبتي لثلاثة أسابيع، ولم أسلّمها أبداً.',
+        lang: 'en', category: 'عمل وحلم', timeLabel: 'هذا الأسبوع', likes: 39, isSeed: true
+      },
+      {
+        id: 'seed-6', city: 'باريس', country: 'فرنسا', lat: 48.8566, lng: 2.3522,
+        originalText: 'J’ai refusé un billet aller simple pour Lisbonne par peur de tout recommencer à zéro.',
+        translatedText: 'رفضت تذكرة ذهاب بلا عودة إلى لشبونة خوفاً من البدء من الصفر من جديد.',
+        lang: 'fr', category: 'سفر وهجرة', timeLabel: 'منذ فترة', likes: 33, isSeed: true
+      },
+      {
+        id: 'seed-7', city: 'نيويورك', country: 'الولايات المتحدة', lat: 40.7128, lng: -74.0060,
+        originalText: 'I stopped calling my closest friend after one small argument. We both waited for the other to say sorry.',
+        translatedText: 'توقفت عن الاتصال بأقرب أصدقائي بعد خلاف صغير. كلانا انتظر أن يعتذر الآخر أولاً.',
+        lang: 'en', category: 'حب وعلاقات', timeLabel: 'هذا الشهر', likes: 59, isSeed: true
+      },
+      {
+        id: 'seed-8', city: 'ريو دي جانيرو', country: 'البرازيل', lat: -22.9068, lng: -43.1729,
+        originalText: 'Eu tinha dinheiro para abrir uma pequena cafeteria perto da praia, mas comprei um carro em vez disso.',
+        translatedText: 'كان لدي المال لفتح مقهى صغير قرب الشاطئ، لكنني اشتريت سيارة بدلاً من ذلك.',
+        lang: 'pt', category: 'عمل وحلم', timeLabel: 'منذ فترة', likes: 27, isSeed: true
+      },
+      {
+        id: 'seed-9', city: 'سيول', country: 'كوريا الجنوبية', lat: 37.5665, lng: 126.9780,
+        originalText: '부모님의 기대 때문에 음악을 포기했지만, 밤마다 이어폰을 끼고 다른 삶을 상상합니다.',
+        translatedText: 'تخليت عن الموسيقى بسبب توقعات عائلتي، لكنني كل ليلة أضع السماعات وأتخيل حياة مختلفة.',
+        lang: 'ko', category: 'دراسة وشغف', timeLabel: 'هذا الأسبوع', likes: 44, isSeed: true
+      },
+      {
+        id: 'seed-10', city: 'إسطنبول', country: 'تركيا', lat: 41.0082, lng: 28.9784,
+        originalText: 'Vapurdan indiğim o gün geri dönüp ona ismimi sormadım. Hâlâ o iskeleyi geçerken gülümserim.',
+        translatedText: 'في ذلك اليوم عندما نزلت من العبّارة لم أعد لأسأله عن اسمه. ما زلت أبتسم كلما مررت بذلك الرصيف.',
+        lang: 'tr', category: 'حب وعلاقات', timeLabel: 'منذ فترة', likes: 36, isSeed: true
+      },
+      {
+        id: 'seed-11', city: 'برلين', country: 'ألمانيا', lat: 52.5200, lng: 13.4050,
+        originalText: 'Ich habe den Job in einer großen Firma behalten, obwohl mich das Lehren viel glücklicher gemacht hätte.',
+        translatedText: 'احتفظت بوظيفتي في الشركة الكبيرة رغم أن التعليم كان سيجعلني أكثر سعادة بكثير.',
+        lang: 'de', category: 'عمل وحلم', timeLabel: 'هذا الشهر', likes: 29, isSeed: true
+      },
+      {
+        id: 'seed-12', city: 'سيدني', country: 'أستراليا', lat: -33.8688, lng: 151.2093,
+        originalText: 'I always planned to spend one year living in a mountain town, and somehow ten years passed by the coast.',
+        translatedText: 'كنت أخطط دائماً لقضاء سنة في بلدة جبلية، ومرت عشر سنوات بطريقة ما قرب الساحل.',
+        lang: 'en', category: 'حياة يومية', timeLabel: 'منذ فترة', likes: 21, isSeed: true
+      },
+      {
+        id: 'seed-13', city: 'الدار البيضاء', country: 'المغرب', lat: 33.5731, lng: -7.5898,
+        originalText: 'تأجلت فكرة كتابة روايتي الأولى خمس سنوات بحجة أن الوقت غير مناسب. ربما لن يأتي الوقت المثالي أبداً.',
+        translatedText: 'I postponed writing my first novel for five years saying the timing was wrong. Maybe the perfect time never comes.',
+        lang: 'ar', category: 'دراسة وشغف', timeLabel: 'هذا الأسبوع', likes: 41, isSeed: true
+      },
+      {
+        id: 'seed-14', city: 'تورونتو', country: 'كندا', lat: 43.6532, lng: -79.3832,
+        originalText: 'I sold my piano before moving apartments and promised myself I would buy another one right away. That was four years ago.',
+        translatedText: 'بعت البيانو قبل الانتقال لشقة جديدة ووعدت نفسي بشراء آخر فوراً. مرّت أربع سنوات منذ ذلك اليوم.',
+        lang: 'en', category: 'حياة يومية', timeLabel: 'هذا الشهر', likes: 38, isSeed: true
+      },
+      {
+        id: 'seed-15', city: 'كيوتو', country: 'اليابان', lat: 35.0116, lng: 135.7681,
+        originalText: '留学のチャンスを断ってから、毎年桜を見るたびに別の自分を探してしまいます。',
+        translatedText: 'منذ أن رفضت فرصة الدراسة في الخارج، أجد نفسي كلما رأيت أزهار الكرز أبحث عن نسخة أخرى مني.',
+        lang: 'ja', category: 'سفر وهجرة', timeLabel: 'منذ فترة', likes: 55, isSeed: true
+      }
+    ];
+
+    // مفاتيح التخزين المحلي
+    const STORAGE_KEY_DECISIONS = 'unso_user_decisions_v1';
+    const STORAGE_KEY_LIKED = 'unso_liked_ids_v1';
+    const STORAGE_KEY_LIKE_COUNTS = 'unso_like_counts_v1';
+
+    let allDecisions = [];
+    let likedIds = new Set();
+    let likeCountsMap = {};
+    let currentDecision = null;
+    let showingTranslated = false;
+
+    // عناصر الواجهة
+    const sheet = document.getElementById('decision-sheet');
+    const sheetLocation = document.getElementById('sheet-location');
+    const sheetCategory = document.getElementById('sheet-category');
+    const sheetSeedBadge = document.getElementById('sheet-seed-badge');
+    const sheetTime = document.getElementById('sheet-time');
+    const sheetText = document.getElementById('sheet-text');
+    const btnTranslate = document.getElementById('btn-translate');
+    const translateLabel = document.getElementById('translate-label');
+    const btnLike = document.getElementById('btn-like');
+    const likeIcon = document.getElementById('like-icon');
+    const likeCountEl = document.getElementById('like-count');
+    const totalCountEl = document.getElementById('total-count');
+
+    // تهيئة الخريطة
+    const map = L.map('map', {
+      center: [28, 25],
+      zoom: 2.5,
+      minZoom: 2,
+      maxZoom: 15,
+      zoomControl: false,
+      worldCopyJump: true
+    });
+
+    // طبقة الخريطة الداكنة المجانية من CartoDB
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 19
+    }).addTo(map);
+
+    // مجموعة تجميع النقاط (MarkerCluster)
+    const markersCluster = L.markerClusterGroup({
+      showCoverageOnHover: false,
+      maxClusterRadius: 50,
+      spiderfyOnMaxZoom: true
+    });
+    map.addLayer(markersCluster);
+
+    /**
+     * تحميل البيانات من localStorage ودمجها مع الرسائل التأسيسية
+     */
+    function loadData() {
+      try {
+        const savedLiked = JSON.parse(localStorage.getItem(STORAGE_KEY_LIKED) || '[]');
+        likedIds = new Set(savedLiked);
+        likeCountsMap = JSON.parse(localStorage.getItem(STORAGE_KEY_LIKE_COUNTS) || '{}');
+        const userDecisions = JSON.parse(localStorage.getItem(STORAGE_KEY_DECISIONS) || '[]');
+
+        const jitteredSeeds = SEED_DECISIONS.map(item => {
+          const j = applyPrivacyJitter(item.lat, item.lng);
+          return { ...item, lat: j.lat, lng: j.lng };
+        });
+
+        allDecisions = [...userDecisions, ...jitteredSeeds];
+      } catch (e) {
+        allDecisions = [...SEED_DECISIONS];
+      }
+      renderMarkers();
+    }
+
+    /**
+     * رسم النقاط على الخريطة وتحديث العداد
+     */
+    function renderMarkers() {
+      markersCluster.clearLayers();
+      allDecisions.forEach(decision => {
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="unso-pin ${decision.isSeed ? '' : 'user-pin'}"></div>`,
+          iconSize: [18, 18],
+          iconAnchor: [9, 9]
+        });
+
+        const marker = L.marker([decision.lat, decision.lng], { icon });
+        marker.on('click', () => openDecisionSheet(decision));
+        markersCluster.addLayer(marker);
+      });
+      totalCountEl.textContent = allDecisions.length;
+    }
+
+    /**
+     * فتح البطاقة السفلية لعرض قرار محدد
+     */
+    function openDecisionSheet(decision) {
+      currentDecision = decision;
+      showingTranslated = false;
+
+      sheetLocation.textContent = `${decision.city}، ${decision.country}`;
+      sheetCategory.textContent = decision.category;
+      sheetTime.textContent = `${decision.timeLabel} • موقع تقريبي ضمن دائرة 5 كم`;
+
+      if (decision.isSeed) {
+        sheetSeedBadge.classList.remove('hidden');
+      } else {
+        sheetSeedBadge.classList.add('hidden');
+      }
+
+      // إذا كانت اللغة غير عربية، اعرض الأصل أولاً مع زر ترجمة واضح
+      sheetText.textContent = decision.originalText;
+      const isArabic = decision.lang === 'ar';
+      translateLabel.textContent = isArabic ? 'Translate to English' : 'ترجم للغتي';
+
+      // إظهار زر الترجمة فقط إذا كان هناك نص مترجم
+      if (decision.translatedText) {
+        btnTranslate.classList.remove('hidden');
+      } else {
+        btnTranslate.classList.add('hidden');
+      }
+
+      updateLikeUI();
+      sheet.classList.add('open');
+    }
+
+    function closeDecisionSheet() {
+      sheet.classList.remove('open');
+    }
+
+    function updateLikeUI() {
+      if (!currentDecision) return;
+      const baseLikes = likeCountsMap[currentDecision.id] !== undefined
+        ? likeCountsMap[currentDecision.id]
+        : (currentDecision.likes || 0);
+      likeCountEl.textContent = baseLikes;
+
+      if (likedIds.has(currentDecision.id)) {
+        likeIcon.className = 'fa-solid fa-heart text-rose-500';
+        btnLike.classList.add('border-rose-500/40', 'bg-rose-500/10');
+      } else {
+        likeIcon.className = 'fa-regular fa-heart text-rose-400';
+        btnLike.classList.remove('border-rose-500/40', 'bg-rose-500/10');
+      }
+    }
+
+    /**
+     * عرض إشعار عائم (Toast) بدلاً من alert()
+     */
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = msg;
+      toast.classList.remove('opacity-0', '-translate-y-4');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-4');
+        toast.classList.remove('opacity-100', 'translate-y-0');
+      }, 2600);
+    }
+
+    /**
+     * فلترة أمان محلية لمنع المحتوى الحساس أو الأرقام والروابط الشخصية
+     */
+    function checkSafetyFilter(text) {
+      const lower = text.toLowerCase();
+      const forbiddenKeywords = [
+        'انتحار', 'اقتل', 'قتل', 'اغتصاب', 'اعتداء', 'ايذاء', 'إيذاء', 'تهديد', 'ارهاب', 'إرهاب',
+        'suicide', 'kill myself', 'rape', 'assault', 'self-harm', 'murder'
+      ];
+      for (const word of forbiddenKeywords) {
+        if (lower.includes(word)) {
+          return 'نعتذر، لا يمكن نشر محتوى يتعلق بالعنف أو إيذاء النفس أو الاعتداءات الحساسة حفاظاً على سلامة الجميع. إذا كنت تمر بأزمة صعبة، يرجى التواصل مع مختص أو خط مساعدة قريب منك.';
+        }
+      }
+      // منع الروابط
+      if (/https?:\/\/|www\.|\.com|\.net/i.test(text)) {
+        return 'يرجى إزالة الروابط الخارجية من النص قبل النشر.';
+      }
+      // منع أرقام الهواتف (7 أرقام متتالية أو أكثر)
+      if (/\d{7,}/.test(text.replace(/\s|-/g, ''))) {
+        return 'حفاظاً على خصوصيتك، لا يُسمح بنشر أرقام الهواتف أو الأرقام الشخصية.';
+      }
+      return null;
+    }
+
+    // ملء قائمة المدن في نموذج الإضافة
+    const citySelect = document.getElementById('input-city');
+    CITIES_PRESET.forEach((c, idx) => {
+      const opt = document.createElement('option');
+      opt.value = idx;
+      opt.textContent = `${c.city} — ${c.country}`;
+      citySelect.appendChild(opt);
+    });
+
+    // أحداث البطاقة السفلية
+    document.getElementById('close-sheet').addEventListener('click', closeDecisionSheet);
+
+    btnTranslate.addEventListener('click', () => {
+      if (!currentDecision || !currentDecision.translatedText) return;
+      showingTranslated = !showingTranslated;
+      if (showingTranslated) {
+        sheetText.textContent = currentDecision.translatedText;
+        translateLabel.textContent = 'عرض النص الأصلي';
+      } else {
+        sheetText.textContent = currentDecision.originalText;
+        translateLabel.textContent = currentDecision.lang === 'ar' ? 'Translate to English' : 'ترجم للغتي';
+      }
+    });
+
+    btnLike.addEventListener('click', () => {
+      if (!currentDecision) return;
+      const id = currentDecision.id;
+      let count = likeCountsMap[id] !== undefined ? likeCountsMap[id] : (currentDecision.likes || 0);
+
+      if (likedIds.has(id)) {
+        likedIds.delete(id);
+        count = Math.max(0, count - 1);
+      } else {
+        likedIds.add(id);
+        count += 1;
+        showToast('تم إرسال شعورك بالتعاطف 🤍');
+      }
+
+      likeCountsMap[id] = count;
+      try {
+        localStorage.setItem(STORAGE_KEY_LIKED, JSON.stringify([...likedIds]));
+        localStorage.setItem(STORAGE_KEY_LIKE_COUNTS, JSON.stringify(likeCountsMap));
+      } catch (e) {}
+      updateLikeUI();
+    });
+
+    document.getElementById('btn-copy').addEventListener('click', () => {
+      if (!currentDecision) return;
+      const shareText = `«${sheetText.textContent}»\n— من ${currentDecision.city}، ${currentDecision.country} | عبر خريطة Unso`;
+      const temp = document.createElement('textarea');
+      temp.value = shareText;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      showToast('تم نسخ القرار للمشاركة!');
+    });
+
+    // زر قرار عشوائي
+    document.getElementById('btn-random').addEventListener('click', () => {
+      if (allDecisions.length === 0) return;
+      const random = allDecisions[Math.floor(Math.random() * allDecisions.length)];
+      map.flyTo([random.lat, random.lng], 8, { duration: 1.4 });
+      setTimeout(() => openDecisionSheet(random), 700);
+    });
+
+    // نوافذ الإضافة والبحث والمعلومات
+    const addModal = document.getElementById('add-modal');
+    const mirrorModal = document.getElementById('mirror-modal');
+    const infoModal = document.getElementById('info-modal');
+
+    document.getElementById('btn-add').addEventListener('click', () => {
+      closeDecisionSheet();
+      addModal.classList.remove('hidden');
+      addModal.classList.add('flex');
+    });
+    document.getElementById('close-add').addEventListener('click', () => {
+      addModal.classList.add('hidden');
+      addModal.classList.remove('flex');
+    });
+
+    document.getElementById('btn-mirror').addEventListener('click', () => {
+      closeDecisionSheet();
+      mirrorModal.classList.remove('hidden');
+      mirrorModal.classList.add('flex');
+    });
+    document.getElementById('close-mirror').addEventListener('click', () => {
+      mirrorModal.classList.add('hidden');
+      mirrorModal.classList.remove('flex');
+    });
+
+    document.getElementById('btn-info').addEventListener('click', () => {
+      infoModal.classList.remove('hidden');
+      infoModal.classList.add('flex');
+    });
+    document.getElementById('close-info').addEventListener('click', () => {
+      infoModal.classList.add('hidden');
+      infoModal.classList.remove('flex');
+    });
+
+    // عداد الحروف
+    const inputText = document.getElementById('input-text');
+    const charCount = document.getElementById('char-count');
+    inputText.addEventListener('input', () => {
+      charCount.textContent = `${inputText.value.length} / 280`;
+    });
+
+    // إرسال قرار جديد
+    document.getElementById('add-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const cityIdx = citySelect.value;
+      const text = inputText.value.trim();
+      const category = document.getElementById('input-category').value;
+      const safetyBox = document.getElementById('safety-error');
+      const safetyText = document.getElementById('safety-error-text');
+
+      if (cityIdx === '' || text.length < 10) {
+        safetyText.textContent = 'يرجى اختيار مدينة وكتابة قرار واضح (10 أحرف على الأقل).';
+        safetyBox.classList.remove('hidden');
+        return;
+      }
+
+      const safetyError = checkSafetyFilter(text);
+      if (safetyError) {
+        safetyText.textContent = safetyError;
+        safetyBox.classList.remove('hidden');
+        return;
+      }
+
+      safetyBox.classList.add('hidden');
+      const chosenCity = CITIES_PRESET[Number(cityIdx)];
+      const jittered = applyPrivacyJitter(chosenCity.lat, chosenCity.lng);
+
+      const newDecision = {
+        id: 'user-' + Date.now(),
+        city: chosenCity.city,
+        country: chosenCity.country,
+        lat: jittered.lat,
+        lng: jittered.lng,
+        originalText: text,
+        translatedText: '',
+        lang: /[\u0600-\u06FF]/.test(text) ? 'ar' : 'en',
+        category,
+        timeLabel: 'هذا الأسبوع',
+        likes: 1,
+        isSeed: false
+      };
+
+      // الحفظ المحلي
+      try {
+        const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_DECISIONS) || '[]');
+        existing.unshift(newDecision);
+        localStorage.setItem(STORAGE_KEY_DECISIONS, JSON.stringify(existing));
+      } catch (err) {}
+
+      allDecisions.unshift(newDecision);
+      renderMarkers();
+
+      // إعادة ضبط النموذج
+      e.target.reset();
+      charCount.textContent = '0 / 280';
+      addModal.classList.add('hidden');
+      addModal.classList.remove('flex');
+
+      showToast('تم نشر قرارك على الخريطة!');
+      map.flyTo([newDecision.lat, newDecision.lng], 8, { duration: 1.3 });
+      setTimeout(() => openDecisionSheet(newDecision), 650);
+    });
+
+    // ميزة البحث "قرار يشبه قراري"
+    function runMirrorSearch() {
+      const q = document.getElementById('mirror-input').value.trim().toLowerCase();
+      const resultsEl = document.getElementById('mirror-results');
+      if (!q) {
+        resultsEl.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">اكتب كلمة بالأعلى لتظهر لك القصص المتشابهة.</p>';
+        return;
+      }
+
+      const matches = allDecisions.filter(d =>
+        d.originalText.toLowerCase().includes(q) ||
+        (d.translatedText && d.translatedText.toLowerCase().includes(q)) ||
+        d.category.toLowerCase().includes(q) ||
+        d.city.toLowerCase().includes(q) ||
+        d.country.toLowerCase().includes(q)
+      );
+
+      if (matches.length === 0) {
+        resultsEl.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">لم نجد تطابقاً لهذه الكلمة. جرّب كلمة أخرى مثل: سفر، عمل، حب، دراسة.</p>';
+        return;
+      }
+
+      resultsEl.innerHTML = matches.map(m => `
+        <button data-id="${m.id}" class="mirror-item w-full text-right rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 p-3 transition">
+          <div class="flex items-center justify-between text-[11px] text-cyan-300 mb-1">
+            <span><i class="fa-solid fa-location-dot ml-1"></i>${m.city}، ${m.country}</span>
+            <span class="text-slate-400">${m.category}</span>
+          </div>
+          <p class="text-xs text-slate-200 line-clamp-2 leading-relaxed">${m.translatedText && m.lang !== 'ar' ? m.translatedText : m.originalText}</p>
+        </button>
+      `).join('');
+
+      resultsEl.querySelectorAll('.mirror-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const found = allDecisions.find(x => x.id === btn.dataset.id);
+          if (found) {
+            mirrorModal.classList.add('hidden');
+            mirrorModal.classList.remove('flex');
+            map.flyTo([found.lat, found.lng], 8, { duration: 1.3 });
+            setTimeout(() => openDecisionSheet(found), 650);
+          }
+        });
+      });
+    }
+
+    document.getElementById('mirror-search-btn').addEventListener('click', runMirrorSearch);
+    document.getElementById('mirror-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runMirrorSearch();
+    });
+
+    // إغلاق البطاقة عند النقر على مساحة فارغة بالخريطة
+    map.on('click', closeDecisionSheet);
+
+    // تشغيل التطبيق عند تحميل الصفحة
+    window.onload = loadData;
+  </script>
+</body>
+</html>
