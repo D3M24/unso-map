@@ -914,7 +914,24 @@
     map.on('click', closeDecisionSheet);
 
     // تشغيل التطبيق عند تحميل الصفحة
-    window.onload = loadData;
-  </script>
+      window.onload = () => {
+    if (typeof loadData === 'function') loadData();
+  };
+</script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyBFcE-CLxQN63t-CmuAd7ZkCe9ga__Ley8",
+    authDomain: "unso-map.firebaseapp.com",
+    projectId: "unso-map",
+    storageBucket: "unso-map.firebasestorage.app",
+    messagingSenderId: "220016814904",
+    appId: "1:220016814904:web:d584d554c5355c459b6fcd",
+    measurementId: "G-D91VWDL1QN"
+  };
+  firebase.initializeApp(firebaseConfig);
+  window.unsoDb = firebase.firestore();
+</script>
 </body>
 </html>
